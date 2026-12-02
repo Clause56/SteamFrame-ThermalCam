@@ -66,9 +66,21 @@ public:
         : cfg_(c), alpha_(c.alpha), sizePct_(std::clamp(int(std::lround(c.size * 100)), kMinSizePct, kMaxSizePct)),
           offsetX_(c.offsetXM), offsetY_(c.offsetYM) {}
     ~OverlayDisplay() override {
-        if (vr::VROverlay())
+        if (vr::VROverlay()) {
+            // The compositor copies SetOverlayRaw pixels out of shared memory
+            // that goes away with this process. If it is still behind (it
+            // queues up after a suspend/resume) it reads freed memory and dies
+            // with SIGBUS, so hide everything and let pending loads finish first.
+            for (auto h : {ov_[0], ov_[1], dash_, thumb_})
+                if (h != vr::k_ulOverlayHandleInvalid) vr::VROverlay()->HideOverlay(h);
+            waitForPendingLoad();
+            for (auto h : {ov_[0], ov_[1], dash_, thumb_})
+                if (h != vr::k_ulOverlayHandleInvalid) vr::VROverlay()->ClearOverlayTexture(h);
+            usleep(200000);
             for (auto h : {ov_[0], ov_[1], dash_, thumb_})
                 if (h != vr::k_ulOverlayHandleInvalid) vr::VROverlay()->DestroyOverlay(h);
+            usleep(100000);
+        }
         if (inited_) vr::VR_Shutdown();
     }
 
@@ -217,6 +229,20 @@ private:
                    uploads_, loadedEvents_, dropped_);
             lastReport_ = now;
         }
+    }
+
+    // Waits up to 1.5 s for SteamVR to confirm the last frame sent.
+    void waitForPendingLoad() {
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
+        while (loading_ && std::chrono::steady_clock::now() < deadline) {
+            vr::VREvent_t e;
+            for (auto h : {ov_[0], ov_[1]})
+                if (h != vr::k_ulOverlayHandleInvalid)
+                    while (vr::VROverlay()->PollNextOverlayEvent(h, &e, sizeof e))
+                        if (e.eventType == vr::VREvent_ImageLoaded) loading_ = false;
+            usleep(10000);
+        }
+        if (loading_) logMsg("overlay: SteamVR never confirmed the last frame; shutting down anyway");
     }
 
     // Handles the image panels' events: load confirmations (which release
