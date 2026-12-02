@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Builds an ARM64 binary for the Steam Frame from an x86-64 Ubuntu/Debian host.
 # libusb is compiled statically (without udev), so the result only needs
-# glibc and the bundled libopenvr_api.so on the headset.
+# glibc, libstdc++ and the bundled libopenvr_api.so on the headset.
+# libstdc++ stays dynamic: SteamVR's vrclient.so uses the system copy, and a
+# second static copy in this binary aborts inside VR_Init (SteamVR 2.19.5+).
 #
 #   sudo apt install g++-aarch64-linux-gnu cmake pkg-config curl bzip2
 #   scripts/build-arm64.sh            -> dist/thermal-viewer-arm64/
@@ -24,7 +26,7 @@ fi
 
 PKG_CONFIG_LIBDIR="$SYSROOT/lib/pkgconfig" PKG_CONFIG_SYSROOT_DIR= \
   cmake -S "$ROOT" -B "$WORK/build" -DCMAKE_TOOLCHAIN_FILE="$ROOT/cmake/aarch64-linux-gnu.cmake" \
-  -DWITH_SDL2=OFF -DCMAKE_EXE_LINKER_FLAGS="-static-libstdc++ -static-libgcc" \
+  -DWITH_SDL2=OFF \
   -DTHERMAL_VIEWER_VERSION="${THERMAL_VIEWER_VERSION:-}"
 cmake --build "$WORK/build" -j"$(nproc)"
 
